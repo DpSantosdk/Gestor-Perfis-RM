@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestor Perfis RM - Prestadores V2</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        :root {
+            --primary: #003366;
+            --secondary: #00509d;
+            --bg: #f4f7f6;
+            --white: #ffffff;
+        }
+        body { font-family: 'Segoe UI', sans-serif; background-color: var(--bg); display: flex; justify-content: center; padding: 20px; }
+        .card { background: var(--white); padding: 30px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 100%; max-width: 650px; }
+        h2 { color: var(--primary); margin-top: 0; border-bottom: 2px solid var(--bg); padding-bottom: 10px; }
+        .step { margin-bottom: 25px; padding: 15px; border: 1px solid #eee; border-radius: 8px; }
+        label { display: block; font-weight: bold; margin-bottom: 8px; color: #444; }
+        select, input[type="file"] { width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        button { background-color: var(--primary); color: white; border: none; padding: 12px 20px; border-radius: 6px; cursor: pointer; width: 100%; font-size: 16px; font-weight: bold; transition: 0.3s; }
+        button:hover { background-color: var(--secondary); }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+        #status { margin-top: 15px; font-size: 0.9em; color: #666; line-height: 1.4; }
+        .info-filtros { font-size: 0.8em; color: var(--secondary); margin-bottom: 10px; font-style: italic; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2>Gestor Perfis RM</h2>
+    <p class="info-filtros">Filtros automáticos: Coluna D inicia com "S" | Coluna G igual a 1</p>
+    <p class="info-filtros">Serve para auxiliar na criação de chamados para usuários.</p>
+
+    <div class="step">
+        <label>1. Carregar Planilha de Prestadores</label>
+        <input type="file" id="fileInput" accept=".xlsx, .xls, .csv">
+        <div id="status">Aguardando arquivo...</div>
+    </div>
+
+    <div id="step2" class="step" style="display:none;">
+        <label>2. Selecionar Perfil (Coluna M)</label>
+        <select id="perfilSelect">
+            <option value="">-- Selecione um perfil detectado --</option>
+        </select>
+        <button id="btnProcessar">Gerar Planilha de Mensagens</button>
+    </div>
+</div>
+
+<script>
+    let dadosBrutos = [];
+    const fileInput = document.getElementById('fileInput');
+    const step2 = document.getElementById('step2');
+    const perfilSelect = document.getElementById('perfilSelect');
+    const btnProcessar = document.getElementById('btnProcessar');
+    const status = document.getElementById('status');
+
+    // Mapeamento das Colunas (0-based)
+    const COL_REGRA = 3;      // D
+    const COL_NOME = 5;       // F
+    const COL_STATUS = 6;     // G
+    const COL_NASCIMENTO = 7; // H
+    const COL_PERFIL = 12;    // M
+
+    fileInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        status.textContent = "Lendo arquivo...";
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+            const data = new Uint8Array(evt.target.result);
+            const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+            const sheet = workbook.Sheets[workbook.SheetNames[0]];
+            dadosBrutos = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+
+            popularPerfis();
+        };
+        reader.readAsArrayBuffer(file);
+    });
+
+    function popularPerfis() {
+        const perfisUnicos = new Set();
+        let validos = 0;
+        
+        for (let i = 1; i < dadosBrutos.length; i++) {
+            const linha = dadosBrutos[i];
+            const regra = String(linha[COL_REGRA] || '').toUpperCase();
+            const statusG = String(linha[COL_STATUS] || '');
+            const p = linha[COL_PERFIL];
+
+            // Aplica os filtros D e G já na listagem de perfis
+            if (regra.startsWith('S') && statusG === '1' && p) {
+                perfisUnicos.add(String(p).trim());
+                validos++;
+            }
+        }
+
+        perfilSelect.innerHTML = '<option value="">-- Selecione um perfil --</option>';
+        perfisUnicos.forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p;
+            opt.textContent = p;
+            perfilSelect.appendChild(opt);
+        });
+
+        status.innerHTML = `✅ Arquivo lido.<br>Registros que atendem aos filtros (D=S e G=1): <b>${validos}</b>`;
+        step2.style.display = 'block';
+    }
+
+    // Função para tratar a data do Excel e retornar DD/MM/YYYY
+    function formatarDataBrasileira(valor) {
+        if (!valor) return "NÃO INFORMADA";
+        
+        try {
+            let dataObj;
+            if (valor instanceof Date) {
+                dataObj = valor;
+            } else if (typeof valor === 'number') {
+                // Converte número serial do Excel para data JS
+                dataObj = new Date(Math.round((valor - 25569) * 86400 * 1000));
+            } else {
+                return String(valor).trim();
+            }
+
+            // Ajuste de fuso horário e formatação
+            const dia = String(dataObj.getUTCDate()).padStart(2, '0');
+            const mes = String(dataObj.getUTCMonth() + 1).padStart(2, '0');
+            const ano = dataObj.getUTCFullYear();
+            
+            return `${dia}/${mes}/${ano}`;
+        } catch (e) {
+            return String(valor);
+        }
+    }
+
+    btnProcessar.addEventListener('click', () => {
+        const perfilSelecionado = perfilSelect.value;
+        if (!perfilSelecionado) return alert("Selecione um perfil!");
+
+        const resultado = [["Nome", "Mensagem"]];
+        let totalGerado = 0;
+
+        dadosBrutos.forEach((linha, index) => {
+            if (index === 0) return;
+
+            const regra = String(linha[COL_REGRA] || '').toUpperCase();
+            const statusG = String(linha[COL_STATUS] || '');
+            const perfilLinha = String(linha[COL_PERFIL] || '').trim();
+
+            // VALIDAÇÃO: Perfil selecionado + Coluna D + Coluna G
+            if (perfilLinha === perfilSelecionado && regra.startsWith('S') && statusG === '1') {
+                const nome = String(linha[COL_NOME] || '').toUpperCase();
+                const dataNasc = formatarDataBrasileira(linha[COL_NASCIMENTO]);
+                
+                const mensagem = `Prezados,
+Solicito a gentileza de reativar/atualizar os perfis abaixo para a colaboradora ${nome}, vinculada à coligada 09:
+
+Perfis:
+${perfilLinha}
+Z_U_PEP
+
+Informações da colaboradora:
+Data de nascimento: ${dataNasc}
+
+Importante:
+Conforme a mudança de domínio institucional, caso o e-mail de cadastro esteja com o domínio @uninovafapi.edu.br, favor atualizar para @afya.com.br.
+
+Observação:
+O cadastro de usuário no sistema PEP RM deverá seguir o padrão abaixo:
+Usuário: NOME.SOBRENOME
+Senha: Data de nascimento (formato DDMMYYYY)
+
+Agradeço pela atenção e colaboração.`;
+
+                resultado.push([nome, mensagem]);
+                totalGerado++;
+            }
+        });
+
+        const ws = XLSX.utils.aoa_to_sheet(resultado);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Mensagens");
+        XLSX.writeFile(wb, `Mensagens_Perfil_${perfilSelecionado}.xlsx`);
+        
+        status.textContent = `✅ Planilha gerada com ${totalGerado} mensagens para o perfil ${perfilSelecionado}!`;
+    });
+</script>
+
+</body>
+</html>
